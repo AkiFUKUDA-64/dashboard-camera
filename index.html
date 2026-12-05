@@ -38,7 +38,9 @@
         </div>
         <div id="result" class="hidden">
           <img id="photo" alt="撮影した画像">
-          <button id="share" class="btn hidden">共有（写真に保存）</button>
+          <button id="saveDrive" class="btn">ドライブに保存</button>
+          <button id="share" class="btn hidden">写真に保存（共有）</button>
+          <button id="retake" class="btn secondary">撮り直す</button>
           <p class="muted">共有できないときは、画像を長押しして保存してください。</p>
         </div>
         <div id="status" class="muted"></div>
@@ -94,38 +96,56 @@
     };
     document.getElementById('closeCam').onclick = stopCamera;
 
+    var lastDataUrl = null;
+
+    // 撮影：映像の一コマを切り取る（シャッター音なし）。保存はユーザーが選んだときだけ。
     document.getElementById('shoot').onclick = function () {
       if (!stream || !video.videoWidth) { setStatus('映像の準備ができていません', true); return; }
-      // 映像の一コマを切り取る（シャッター音なし）。送信上限に収まるよう長辺を縮小。
+      // 送信上限に収まるよう長辺を縮小
       var w = video.videoWidth, h = video.videoHeight, s = Math.min(1, MAX_SIDE / Math.max(w, h));
       var canvas = document.createElement('canvas');
       canvas.width = Math.round(w * s); canvas.height = Math.round(h * s);
       canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-      var dataUrl = canvas.toDataURL('image/jpeg', QUALITY);
+      lastDataUrl = canvas.toDataURL('image/jpeg', QUALITY);
 
-      document.getElementById('photo').src = dataUrl;
+      document.getElementById('photo').src = lastDataUrl;
+      document.getElementById('camArea').classList.add('hidden');
       document.getElementById('result').classList.remove('hidden');
+      var driveBtn = document.getElementById('saveDrive');
+      driveBtn.disabled = false; driveBtn.textContent = 'ドライブに保存';
+      document.getElementById('share').classList.add('hidden');
+      setStatus('');
       canvas.toBlob(function (blob) {
         lastFile = new File([blob], 'photo_' + Date.now() + '.jpg', { type: 'image/jpeg' });
         var ok = navigator.canShare && navigator.canShare({ files: [lastFile] });
         document.getElementById('share').classList.toggle('hidden', !ok);
       }, 'image/jpeg', QUALITY);
+    };
 
-      var btn = document.getElementById('shoot');
+    document.getElementById('retake').onclick = function () {
+      lastDataUrl = null; lastFile = null;
+      document.getElementById('result').classList.add('hidden');
+      setStatus('');
+      if (stream) document.getElementById('camArea').classList.remove('hidden');
+      else document.getElementById('openCam').click();
+    };
+
+    document.getElementById('saveDrive').onclick = function () {
+      if (!lastDataUrl) return;
+      var btn = this;
       btn.disabled = true;
-      setStatus('Driveに保存中…');
+      setStatus('ドライブに保存中…');
       // text/plain にして CORS のプリフライトを避ける
       fetch(config.u, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ key: config.k, image: dataUrl })
+        body: JSON.stringify({ key: config.k, image: lastDataUrl })
       }).then(function (r) { return r.json(); })
         .then(function (r) {
-          if (r.ok) setStatus('保存しました: ' + r.name);
-          else setStatus('保存できませんでした（' + r.error + '）', true);
+          if (r.ok) { setStatus('ドライブに保存しました: ' + r.name); btn.textContent = 'ドライブに保存済み'; }
+          else { setStatus('保存できませんでした（' + r.error + '）', true); btn.disabled = false; }
         })
-        .catch(function (e) { setStatus('保存できませんでした: ' + e.message, true); })
-        .then(function () { btn.disabled = false; });
+        .catch(function (e) { setStatus('保存できませんでした: ' + e.message, true); btn.disabled = false; });
     };
 
     document.getElementById('share').onclick = function () {
