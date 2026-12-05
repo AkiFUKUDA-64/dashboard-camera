@@ -2,135 +2,160 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex">
   <title>カメラ</title>
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
-           background: #f5f5f7; color: #1d1d1f; font-size: 16px; }
-    main { padding: 16px; max-width: 600px; margin: 0 auto; }
-    h1 { font-size: 18px; margin: 4px 0 12px; }
-    .card { background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
-    .btn { display: block; width: 100%; padding: 14px; font-size: 17px; border: none; border-radius: 10px;
-           background: #0071e3; color: #fff; cursor: pointer; margin-top: 10px; }
-    .btn.secondary { background: #e8e8ed; color: #1d1d1f; }
+    html, body { margin: 0; height: 100%; background: #000; color: #fff;
+                 font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; font-size: 16px; }
+    /* 画面の高さちょうどに収める（iPhone Safari のツールバー分は dvh で考慮） */
+    #app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+    header { flex: none; display: flex; align-items: center; gap: 8px;
+             padding: calc(env(safe-area-inset-top) + 8px) 12px 8px; }
+    header h1 { font-size: 17px; margin: 0; }
+    #back { background: none; border: none; color: #0a84ff; font-size: 16px; padding: 6px 4px; cursor: pointer; }
+    #stage { flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; }
+    #stage video, #stage img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    #msg { padding: 24px; text-align: center; color: #ccc; }
+    #bar { flex: none; padding: 10px 12px calc(env(safe-area-inset-bottom) + 12px); background: #111; }
+    #status { min-height: 20px; font-size: 13px; color: #aaa; text-align: center; margin-bottom: 8px; }
+    #status.error { color: #ff6961; }
+    .row { display: flex; gap: 8px; }
+    .row + .row { margin-top: 8px; }
+    .btn { flex: 1; padding: 14px 8px; font-size: 16px; border: none; border-radius: 12px;
+           background: #0a84ff; color: #fff; cursor: pointer; }
+    .btn.secondary { background: #3a3a3c; }
     .btn:disabled { opacity: .5; }
-    video, #photo { width: 100%; border-radius: 10px; background: #000; display: block; margin-top: 10px; }
+    #shoot { width: 72px; height: 72px; border-radius: 50%; padding: 0; margin: 0 auto; display: block;
+             background: #fff; border: 4px solid #888; cursor: pointer; }
     .hidden { display: none !important; }
-    .muted { color: #6e6e73; font-size: 14px; }
-    .error { color: #d70015; font-size: 14px; }
-    #status { margin-top: 10px; }
   </style>
 </head>
 <body>
-  <main>
-    <h1>カメラ</h1>
-    <div class="card">
-      <p id="noConfig" class="error hidden">設定がありません。ダッシュボードのカメラボタンから一度開いてください。</p>
-      <div id="ui">
-        <button id="openCam" class="btn">カメラを開く</button>
-        <div id="camArea" class="hidden">
-          <video id="video" autoplay playsinline muted></video>
-          <button id="shoot" class="btn">撮影</button>
-          <button id="closeCam" class="btn secondary">カメラを閉じる</button>
-        </div>
-        <div id="result" class="hidden">
-          <img id="photo" alt="撮影した画像">
+  <div id="app">
+    <header>
+      <button id="back" class="hidden">‹ ダッシュボード</button>
+      <h1>カメラ</h1>
+    </header>
+
+    <div id="stage">
+      <video id="video" class="hidden" autoplay playsinline muted></video>
+      <img id="photo" class="hidden" alt="撮影した画像">
+      <div id="msg"></div>
+    </div>
+
+    <div id="bar">
+      <div id="status"></div>
+      <!-- カメラ未起動 -->
+      <div id="idleBar" class="row hidden"><button id="openCam" class="btn">カメラを開く</button></div>
+      <!-- 撮影中 -->
+      <div id="liveBar" class="hidden"><button id="shoot" aria-label="撮影"></button></div>
+      <!-- 撮影後 -->
+      <div id="previewBar" class="hidden">
+        <div class="row">
           <button id="saveDrive" class="btn">ドライブに保存</button>
-          <button id="share" class="btn hidden">写真に保存（共有）</button>
-          <button id="retake" class="btn secondary">撮り直す</button>
-          <p class="muted">共有できないときは、画像を長押しして保存してください。</p>
+          <button id="share" class="btn">写真に保存（共有）</button>
         </div>
-        <div id="status" class="muted"></div>
+        <div class="row"><button id="retake" class="btn secondary">撮り直す</button></div>
       </div>
     </div>
-  </main>
+  </div>
 
   <script>
     // 設定（保存先URLと合言葉）はダッシュボードがURLの # 以降で渡す。
     // # 以降はサーバーに送られない。受け取ったら端末に保存し、アドレスバーからは消す。
     var STORE = 'dashboardCaptureConfig';
+    var cameFromDashboard = false;
     (function () {
       var h = new URLSearchParams(location.hash.slice(1));
       if (h.get('k') && h.get('u')) {
         localStorage.setItem(STORE, JSON.stringify({ k: h.get('k'), u: h.get('u') }));
         history.replaceState(null, '', location.pathname + location.search);
+        cameFromDashboard = true;
       }
     })();
     var config = null;
     try { config = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch (e) {}
-    if (!config || !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(config.u)) {
-      config = null;
-      document.getElementById('noConfig').classList.remove('hidden');
-      document.getElementById('ui').classList.add('hidden');
-    }
+    if (config && !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(config.u)) config = null;
 
     var MAX_SIDE = 1600, QUALITY = 0.85;
-    var video = document.getElementById('video');
-    var statusEl = document.getElementById('status');
-    var stream = null, lastFile = null;
+    var $ = function (id) { return document.getElementById(id); };
+    var video = $('video'), photo = $('photo');
+    var stream = null, lastFile = null, lastDataUrl = null, resumeOnReturn = false;
 
-    function setStatus(msg, isError) { statusEl.textContent = msg; statusEl.className = isError ? 'error' : 'muted'; }
+    // ダッシュボードから同じタブで来たときは「戻る」で前のページ（ダッシュボード）へ
+    if (cameFromDashboard && history.length > 1) {
+      $('back').classList.remove('hidden');
+      $('back').onclick = function () { stopCamera(); history.back(); };
+    }
+
+    function setStatus(msg, isError) { $('status').textContent = msg || ''; $('status').className = isError ? 'error' : ''; }
+    function show(state) {
+      $('idleBar').classList.toggle('hidden', state !== 'idle');
+      $('liveBar').classList.toggle('hidden', state !== 'live');
+      $('previewBar').classList.toggle('hidden', state !== 'preview');
+      video.classList.toggle('hidden', state !== 'live');
+      photo.classList.toggle('hidden', state !== 'preview');
+      $('msg').classList.toggle('hidden', state === 'live' || state === 'preview');
+    }
 
     function stopCamera() {
       if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
       video.srcObject = null;
-      document.getElementById('camArea').classList.add('hidden');
-      document.getElementById('openCam').classList.remove('hidden');
     }
 
-    document.getElementById('openCam').onclick = function () {
+    function startCamera() {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        setStatus('このブラウザではカメラを使えません', true); return;
+        $('msg').textContent = 'このブラウザではカメラを使えません'; show('idle'); return;
       }
       setStatus('');
       navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false
       }).then(function (s) {
-        stream = s; video.srcObject = s;
-        document.getElementById('camArea').classList.remove('hidden');
-        document.getElementById('openCam').classList.add('hidden');
-      }).catch(function (e) { setStatus('カメラを開けませんでした: ' + e.name, true); });
-    };
-    document.getElementById('closeCam').onclick = stopCamera;
+        stream = s; video.srcObject = s; show('live');
+      }).catch(function (e) {
+        $('msg').textContent = 'カメラを開けませんでした（' + e.name + '）'; show('idle');
+      });
+    }
 
-    var lastDataUrl = null;
+    if (!config) {
+      $('msg').textContent = '設定がありません。ダッシュボードのカメラボタンから一度開いてください。';
+      show('none');
+    } else {
+      startCamera(); // 開いたらすぐカメラを起動
+    }
+    $('openCam').onclick = startCamera;
 
     // 撮影：映像の一コマを切り取る（シャッター音なし）。保存はユーザーが選んだときだけ。
-    document.getElementById('shoot').onclick = function () {
+    $('shoot').onclick = function () {
       if (!stream || !video.videoWidth) { setStatus('映像の準備ができていません', true); return; }
-      // 送信上限に収まるよう長辺を縮小
       var w = video.videoWidth, h = video.videoHeight, s = Math.min(1, MAX_SIDE / Math.max(w, h));
       var canvas = document.createElement('canvas');
       canvas.width = Math.round(w * s); canvas.height = Math.round(h * s);
       canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
       lastDataUrl = canvas.toDataURL('image/jpeg', QUALITY);
+      photo.src = lastDataUrl;
 
-      document.getElementById('photo').src = lastDataUrl;
-      document.getElementById('camArea').classList.add('hidden');
-      document.getElementById('result').classList.remove('hidden');
-      var driveBtn = document.getElementById('saveDrive');
-      driveBtn.disabled = false; driveBtn.textContent = 'ドライブに保存';
-      document.getElementById('share').classList.add('hidden');
+      $('saveDrive').disabled = false; $('saveDrive').textContent = 'ドライブに保存';
+      $('share').disabled = true;
       setStatus('');
+      show('preview');
       canvas.toBlob(function (blob) {
         lastFile = new File([blob], 'photo_' + Date.now() + '.jpg', { type: 'image/jpeg' });
         var ok = navigator.canShare && navigator.canShare({ files: [lastFile] });
-        document.getElementById('share').classList.toggle('hidden', !ok);
+        $('share').disabled = !ok;
+        if (!ok) setStatus('共有できないときは、画像を長押しして保存してください');
       }, 'image/jpeg', QUALITY);
     };
 
-    document.getElementById('retake').onclick = function () {
-      lastDataUrl = null; lastFile = null;
-      document.getElementById('result').classList.add('hidden');
-      setStatus('');
-      if (stream) document.getElementById('camArea').classList.remove('hidden');
-      else document.getElementById('openCam').click();
+    $('retake').onclick = function () {
+      lastDataUrl = null; lastFile = null; setStatus('');
+      if (stream) show('live'); else startCamera();
     };
 
-    document.getElementById('saveDrive').onclick = function () {
+    $('saveDrive').onclick = function () {
       if (!lastDataUrl) return;
       var btn = this;
       btn.disabled = true;
@@ -148,11 +173,18 @@
         .catch(function (e) { setStatus('保存できませんでした: ' + e.message, true); btn.disabled = false; });
     };
 
-    document.getElementById('share').onclick = function () {
+    $('share').onclick = function () {
       if (!lastFile) return;
       navigator.share({ files: [lastFile] })
         .catch(function (e) { if (e.name !== 'AbortError') setStatus('共有できませんでした: ' + e.message, true); });
     };
+
+    // 別のアプリに切り替えたらカメラを止め、撮影中だった場合だけ戻ったときに再開
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) {
+        if (stream) { resumeOnReturn = !$('liveBar').classList.contains('hidden'); stopCamera(); }
+      } else if (resumeOnReturn) { resumeOnReturn = false; startCamera(); }
+    });
   </script>
 </body>
 </html>
